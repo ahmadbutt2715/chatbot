@@ -11,3 +11,8 @@ wheels/
 
 # Environmental file
 .env
+
+# Database
+chatbot.db
+chatbot.db-shm
+chatbot.db-wal
