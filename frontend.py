@@ -1,7 +1,7 @@
+import uuid
 import streamlit as st
 from backend import chatbot, retrive_all_threads
-from langchain_core.messages import HumanMessage
-import uuid
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 
 
@@ -78,8 +78,13 @@ for thread_id in st.session_state['chat_threads'][::-1]:        # load all threa
         for msg in messages:
             if isinstance(msg, HumanMessage):
                 role = 'user'
-            else:
+            elif isinstance(msg, AIMessage):
                 role = 'assistant'
+            else:   # skip ToolMessage
+                continue
+
+            if not msg.text:    # skip empty messages
+                continue
             temp_messages.append({'role': role, 'content': msg.text})
 
 
@@ -105,6 +110,7 @@ if user_input:
         start_new_thread()
 
     CONFIG = {'configurable': {'thread_id': st.session_state['thread_id']}}
+    
     # user 
     st.session_state['message_history'].append({'role': 'user', 'content': user_input})
     with st.chat_message('user'):
@@ -112,17 +118,36 @@ if user_input:
 
 
     # assistant
-
     with st.chat_message('assistant'):
-
-        assistent_output = st.write_stream(
-            message_chunk.text for message_chunk, metadate in chatbot.stream(
+        status_holder = {"box": None}       # mutable holder to show tool calling status, if called
+        def stream_ai_msgs_only():
+            for message_chunk, metadate in chatbot.stream(
                 {'messages': [HumanMessage(content=user_input)]},
                 config=CONFIG,
                 stream_mode='messages'
+            ):
+                # Lazily create & update the SAME status container when any tool runs
+                if isinstance(message_chunk, ToolMessage):
+                    tool_name = getattr(message_chunk, "name", "tool")
+                    if status_holder["box"] is None:
+                        status_holder["box"] = st.status(
+                            f"🔧 Using `{tool_name}` …", expanded=True
+                        )
+                    else:
+                        status_holder["box"].update(
+                            label=f"🔧 Using `{tool_name}` …",
+                            state="running",
+                            expanded=True,
+                        )
 
-            )
-        )
+                # Stream ONLY assistant tokens
+                if isinstance(message_chunk, AIMessage):
+                    yield message_chunk.text
 
+
+        # write to screen                     
+        assistent_output = st.write_stream(stream_ai_msgs_only())
+
+    # save assistent message
     st.session_state['message_history'].append({'role': 'assistant', 'content': assistent_output})
     st.rerun()      # if new thread is created it refresh the window to display new chat in sidebar
